@@ -90,8 +90,10 @@ export function CashFundMilestoneTracker({
   // Only show milestone if target amount is set
   if (!targetAmount || targetAmount <= 0) return null;
   
-  const percentage = Math.min(100, Math.round((currentAmount / targetAmount) * 100));
+  const percentage = Math.round((currentAmount / targetAmount) * 100);
+  const barValue = Math.min(100, percentage);
   const isComplete = currentAmount >= targetAmount;
+  const overBy = Math.max(0, currentAmount - targetAmount);
   
   const formatCurrency = (amount: number) => {
     return `₹${amount.toLocaleString("en-IN")}`;
@@ -109,13 +111,13 @@ export function CashFundMilestoneTracker({
           </span>
         </div>
         <Progress 
-          value={percentage} 
+          value={barValue} 
           className="h-2 bg-gold/10"
         />
         {isComplete && (
           <p className="text-xs text-success flex items-center gap-1">
             <Sparkles className="w-3 h-3" />
-            Goal reached! 💛
+            {overBy > 0 ? `Goal exceeded by ${formatCurrency(overBy)}! 💛` : "Goal reached! 💛"}
           </p>
         )}
       </div>
@@ -146,7 +148,7 @@ export function CashFundMilestoneTracker({
       </div>
       
       <Progress 
-        value={percentage} 
+        value={barValue} 
         className="h-2.5 bg-gold/10"
       />
       
@@ -157,7 +159,7 @@ export function CashFundMilestoneTracker({
       {isComplete && (
         <p className="text-xs text-success mt-1 flex items-center gap-1">
           <Sparkles className="w-3 h-3" />
-          Goal reached! Thank you!
+          {overBy > 0 ? `Goal exceeded by ${formatCurrency(overBy)} — thank you!` : "Goal reached! Thank you!"}
         </p>
       )}
     </div>

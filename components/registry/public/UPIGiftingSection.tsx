@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Wallet, Heart, Send, ArrowLeft, CheckCircle2, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,22 +54,49 @@ export default function UPIGiftingSection({ upiId, qrUrl, cashFunds, registryId 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fundsWithTotals, setFundsWithTotals] = useState<CashFundWithTotal[]>([]);
 
-  useEffect(() => {
-    const fetchTotals = async () => {
-      if (cashFunds.length === 0) return;
-      const fundIds = cashFunds.map(f => f.id);
-      const { data: contributions } = await supabase
+  // Totals come from the database, never from local state, so the public page and the
+  // couple's admin page always read the same source. Refetched on a timer, when the tab
+  // regains focus, and right after a contribution is recorded.
+  const fetchTotals = useCallback(async () => {
+    if (cashFunds.length === 0) return;
+    const fundIds = cashFunds.map((f) => f.id);
+
+    const totalsById = new Map<string, number>();
+    // Preferred: aggregate-only RPC (works even when contribution rows are private to the owner).
+    const { data: rpcRows, error: rpcError } = await supabase.rpc("get_cash_fund_totals", { fund_ids: fundIds });
+    if (!rpcError && rpcRows) {
+      for (const row of rpcRows as { cash_fund_id: string; total_raised: number }[]) {
+        totalsById.set(row.cash_fund_id, Number(row.total_raised));
+      }
+    } else {
+      const { data: contributions, error } = await supabase
         .from("contributions")
         .select("cash_fund_id, amount")
         .in("cash_fund_id", fundIds);
-      const totals = cashFunds.map(fund => {
-        const fundContribs = (contributions || []).filter(c => c.cash_fund_id === fund.id);
-        return { ...fund, totalRaised: fundContribs.reduce((sum, c) => sum + c.amount, 0) };
-      });
-      setFundsWithTotals(totals);
-    };
-    fetchTotals();
+      if (error) {
+        console.error("Error fetching fund totals:", error);
+        return;
+      }
+      for (const c of contributions || []) {
+        totalsById.set(c.cash_fund_id, (totalsById.get(c.cash_fund_id) ?? 0) + Number(c.amount));
+      }
+    }
+
+    setFundsWithTotals(cashFunds.map((fund) => ({ ...fund, totalRaised: totalsById.get(fund.id) ?? 0 })));
   }, [cashFunds]);
+
+  useEffect(() => {
+    fetchTotals();
+    const interval = setInterval(fetchTotals, 30_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") fetchTotals();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [fetchTotals]);
 
   const formatPrice = (price: number) =>
     new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(price);
@@ -84,16 +111,22 @@ export default function UPIGiftingSection({ upiId, qrUrl, cashFunds, registryId 
       toast.error("Please fill in all required fields");
       return;
     }
+    const parsedAmount = parseFloat(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      toast.error("Please enter an amount greater than zero");
+      return;
+    }
     setIsSubmitting(true);
     try {
       const { error } = await supabase.from("contributions").insert({
         cash_fund_id: selectedFund.id,
         registry_id: registryId,
         contributor_name: contributorName.trim(),
-        amount: parseFloat(amount),
+        amount: parsedAmount,
         message: message.trim() || null,
       });
       if (error) throw error;
+      await fetchTotals();
       setStep("pay");
     } catch (error) {
       console.error("Error recording contribution:", error);
@@ -157,10 +190,10 @@ export default function UPIGiftingSection({ upiId, qrUrl, cashFunds, registryId 
             <h3 className="text-lg font-serif font-semibold text-royal mb-4">Which fund would you like to contribute to?</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {fundsWithTotals.map((fund) => {
-                const hasTarget = fund.target_amount && fund.target_amount > 0;
-                const percentage = hasTarget
-                  ? Math.min(100, Math.round((fund.totalRaised / fund.target_amount!) * 100))
-                  : 0;
+                const hasTarget = !!fund.target_amount && fund.target_amount > 0;
+                const target = fund.target_amount ?? 0;
+                const percentage = hasTarget ? Math.round((fund.totalRaised / target) * 100) : 0;
+                const isOver = hasTarget && fund.totalRaised > target;
                 return (
                   <button
                     key={fund.id}
@@ -174,14 +207,21 @@ export default function UPIGiftingSection({ upiId, qrUrl, cashFunds, registryId 
                     {fund.description && (
                       <p className="text-sm text-charcoal-light mb-2 line-clamp-2">{fund.description}</p>
                     )}
-                    {hasTarget && (
+                    {hasTarget ? (
                       <div className="space-y-1.5 mt-3">
-                        <Progress value={percentage} className="h-1.5 bg-gold/10" />
+                        <Progress value={Math.min(100, percentage)} className="h-1.5 bg-gold/10" />
                         <p className="text-xs text-charcoal-light">
-                          {formatPrice(fund.totalRaised)} of {formatPrice(fund.target_amount!)} raised
+                          {formatPrice(fund.totalRaised)} of {formatPrice(target)} raised
+                          {isOver && (
+                            <span className="ml-1.5 font-semibold text-success">
+                              · {percentage}% — goal exceeded by {formatPrice(fund.totalRaised - target)} 🎉
+                            </span>
+                          )}
                         </p>
                       </div>
-                    )}
+                    ) : fund.totalRaised > 0 ? (
+                      <p className="text-xs text-charcoal-light mt-3">{formatPrice(fund.totalRaised)} raised so far</p>
+                    ) : null}
                   </button>
                 );
               })}
@@ -221,10 +261,15 @@ export default function UPIGiftingSection({ upiId, qrUrl, cashFunds, registryId 
                   <Input
                     id="amount"
                     type="number"
+                    min={1}
+                    inputMode="decimal"
                     placeholder="1000"
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
                   />
+                  <p className="text-xs text-charcoal-light/70">
+                    Give any amount{selectedFund.target_amount ? " — you can go beyond the goal too" : ""}.
+                  </p>
                 </div>
               </div>
               <div className="space-y-1.5">

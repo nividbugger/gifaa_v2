@@ -139,9 +139,9 @@ export default function ManageContributionsTab({
                 {contributionsByFund.map(({ fund, contributions: fundContribs, total }) => {
                   if (fundContribs.length === 0) return null;
 
-                  const progress = fund.target_amount 
-                    ? Math.min((total / Number(fund.target_amount)) * 100, 100)
-                    : null;
+                  const target = Number(fund.target_amount) || 0;
+                  const progress = target > 0 ? Math.min((total / target) * 100, 100) : null;
+                  const overBy = target > 0 ? Math.max(0, total - target) : 0;
 
                   return (
                     <div key={fund.id} className="border-b border-gold/10 pb-6 last:border-0 last:pb-0">
@@ -156,6 +156,12 @@ export default function ManageContributionsTab({
                           )}
                         </p>
                       </div>
+
+                      {overBy > 0 && (
+                        <p className="text-sm font-medium text-success mb-2">
+                          Goal exceeded by ₹{overBy.toLocaleString("en-IN")} ({Math.round((total / target) * 100)}% of goal) 🎉
+                        </p>
+                      )}
 
                       {/* Progress Bar */}
                       {progress !== null && (

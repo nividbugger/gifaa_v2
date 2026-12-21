@@ -244,6 +244,10 @@ export type Database = {
         Args: { p_avatar: string | null; p_name: string | null }
         Returns: void
       }
+      get_cash_fund_totals: {
+        Args: { fund_ids: string[] }
+        Returns: { cash_fund_id: string; total_raised: number }[]
+      }
       get_registry_owner_from_fund: {
         Args: { fund_id: string }
         Returns: string
